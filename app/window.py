@@ -869,6 +869,13 @@ class MainWindow(QMainWindow):
         reset_filters = QPushButton("Сбросить фильтр")
         reset_filters.clicked.connect(self.reset_filters)
         filter_actions.addWidget(reset_filters)
+        self.bulk_yandex_checkbox = QCheckBox("Яндекс.Диск: все отображаемые")
+        self.bulk_yandex_checkbox.setToolTip(
+            "Отметить или снять отметку Яндекс.Диск только у организаций, "
+            "которые сейчас отображаются в таблице."
+        )
+        self.bulk_yandex_checkbox.clicked.connect(self.set_visible_yandex_status)
+        filter_actions.addWidget(self.bulk_yandex_checkbox)
         filter_actions.addStretch()
         comment_legend = QLabel("💬 — есть комментарий")
         comment_legend.setToolTip("У организаций с этим значком заполнено поле комментария.")
@@ -1293,6 +1300,73 @@ class MainWindow(QMainWindow):
             f"К получению: {total_fee:,} ₽ · Моя доля: {total_share:,} ₽ · "
             f"Админ. работа: {total_admin:,} ₽".replace(",", " ")
         )
+        self._sync_bulk_yandex_checkbox(rows)
+
+    def _sync_bulk_yandex_checkbox(self, rows):
+        checkbox = getattr(self, "bulk_yandex_checkbox", None)
+        if checkbox is None:
+            return
+        uploaded = sum(bool(record.get("yandex_uploaded_date")) for record in rows)
+        total = len(rows)
+        checkbox.blockSignals(True)
+        checkbox.setChecked(bool(total) and uploaded == total)
+        checkbox.setEnabled(bool(total))
+        checkbox.setToolTip(
+            f"Отмечено на Яндекс.Диске: {uploaded} из {total} отображаемых организаций. "
+            "Нажмите, чтобы отметить все отображаемые или снять отметки только с них."
+        )
+        checkbox.blockSignals(False)
+
+    def set_visible_yandex_status(self, checked):
+        visible = []
+        for row in range(self.table.rowCount()):
+            id_item = self.table.item(row, 0)
+            if id_item is None:
+                continue
+            record_id = int(id_item.text())
+            status_item = self.table.item(row, 13)
+            is_checked = bool(
+                status_item and status_item.checkState() == Qt.CheckState.Checked
+            )
+            if is_checked != bool(checked):
+                visible.append(record_id)
+
+        if not visible:
+            self.bulk_yandex_checkbox.blockSignals(True)
+            self.bulk_yandex_checkbox.setChecked(bool(checked))
+            self.bulk_yandex_checkbox.blockSignals(False)
+            self.statusBar().showMessage("Для отображаемых организаций изменения не требуются.", 5000)
+            return
+
+        action = "проставлены" if checked else "сняты"
+        prompt = (
+            f"Будут {action} отметки «Яндекс.Диск» у {len(visible)} "
+            f"изменяемых организаций, отображаемых в таблице.\n\n"
+            "Организации, скрытые текущими фильтрами, не изменятся. Продолжить?"
+        )
+        answer = QMessageBox.question(
+            self, "Массовая отметка Яндекс.Диск", prompt,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            self.refresh_table()
+            return
+
+        stamp = date.today().isoformat() if checked else None
+        try:
+            for record_id in visible:
+                self.db.update_status(record_id, "yandex_uploaded_date", stamp)
+            self.refresh_table()
+            self.statusBar().showMessage(
+                f"Отметки «Яндекс.Диск» {action}: {len(visible)} организаций.", 7000
+            )
+        except Exception as exc:
+            self.refresh_table()
+            QMessageBox.critical(
+                self, "Не удалось обновить отметки Яндекс.Диск",
+                f"При массовом изменении произошла ошибка. Часть отметок могла сохраниться.\n\n{exc}",
+            )
 
     def copy_protocol_filename(self, protocol, organization):
         filename = make_protocol_filename(protocol, organization)
