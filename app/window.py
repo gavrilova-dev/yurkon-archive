@@ -1332,9 +1332,9 @@ class MainWindow(QMainWindow):
                 visible.append(record_id)
 
         if not visible:
-            self._sync_bulk_yandex_checkbox(self.db.list_records(
-                self.search.text() if hasattr(self, "search") else ""
-            ))
+            self.bulk_yandex_checkbox.blockSignals(True)
+            self.bulk_yandex_checkbox.setChecked(bool(checked))
+            self.bulk_yandex_checkbox.blockSignals(False)
             self.statusBar().showMessage("Для отображаемых организаций изменения не требуются.", 5000)
             return
 
